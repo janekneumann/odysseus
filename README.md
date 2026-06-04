@@ -405,6 +405,36 @@ npx -y @playwright/mcp@latest --version
 
 That installs `@playwright/mcp` plus Playwright (~300MB total). Restart Odysseus and the server will register at startup.
 
+### Claude Code agent backend (use your Claude subscription)
+
+Odysseus can run **Agent mode** on your Claude **Pro/Max subscription** instead
+of a per-token API key, by delegating the agent turn to the locally installed
+[Claude Code](https://code.claude.com/docs) CLI. The agent runs with Claude
+Code's own built-in tools (Bash / Read / Write / Edit / WebSearch / WebFetch),
+scoped to a per-session workspace under `data/agent_workspaces/`, and its
+output is streamed back into the normal chat UI.
+
+Setup:
+
+1. Install Claude Code and sign in: `claude login` (or, for a headless server,
+   set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Odysseus scrubs
+   `ANTHROPIC_API_KEY` per call so the subscription is used, not API billing.
+2. In **Settings → Models**, add a provider with base URL
+   `claude-code://subscription`. Pick `opus`, `sonnet`, or a full model id.
+3. Switch the chat to **Agent** mode and select that provider.
+
+Notes and current limits (Phase 1):
+
+- This applies to **Agent** mode. Plain Chat still uses your other providers.
+- The delegated agent uses Claude Code's tools, **not** Odysseus-native tools
+  (documents panel, memory, notes, email, calendar). Bridging those in via MCP
+  is a planned follow-up.
+- Non-admin/public users (and sessions with the shell disabled) get a
+  read-only tool allowlist (no Bash/Write/Edit). Override the allowlist with
+  the `claude_agent_allowed_tools` setting.
+- Billing draws on your plan. As of **2026-06-15**, Agent-SDK/headless usage on
+  Pro/Max draws from a separate monthly credit you opt into once.
+
 ## Architecture
 ```
 app.py                   # FastAPI entry point

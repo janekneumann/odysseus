@@ -1441,6 +1441,19 @@ def setup_model_routes(model_discovery):
         # keep those container-local when the frontend marks them as such.
         base_url = _rewrite_loopback_for_docker(base_url, container_local=_truthy(container_local))
 
+        # Subscription-backed Claude Code agent backend: this is a sentinel
+        # endpoint (claude-code://…) with no HTTP server to probe. Skip probing
+        # and seed selectable model aliases so the picker is immediately usable;
+        # the agent path in stream_agent_loop keys off the sentinel URL.
+        from src.claude_agent_backend import is_claude_agent_endpoint
+        if is_claude_agent_endpoint(base_url):
+            skip_probe = "true"
+            require_models = "false"
+            if not pinned_models.strip():
+                pinned_models = "opus, sonnet, haiku"
+            if not name.strip():
+                name = "Claude (subscription)"
+
         # Auto-generate name from URL if not provided
         if not name.strip():
             name = base_url.replace("http://", "").replace("https://", "").split("/")[0]
