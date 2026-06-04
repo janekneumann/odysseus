@@ -1392,6 +1392,24 @@ async def stream_agent_loop(
       - data: [DONE]                                        (end)
     """
 
+    # Subscription-backed agent: when the endpoint is the Claude Code sentinel,
+    # delegate the entire turn to the locally installed `claude` CLI (which runs
+    # on the user's Pro/Max subscription with its own built-in tools) and stream
+    # back the translated SSE. All six callers of stream_agent_loop benefit
+    # transparently, so no per-caller change is needed.
+    from src.claude_agent_backend import is_claude_agent_endpoint, stream_claude_agent
+    if is_claude_agent_endpoint(endpoint_url):
+        async for _chunk in stream_claude_agent(
+            model=model,
+            messages=messages,
+            owner=owner,
+            session_id=session_id,
+            disabled_tools=set(disabled_tools or []),
+            context_length=context_length,
+        ):
+            yield _chunk
+        return
+
     mcp_mgr = get_mcp_manager()
     prep_timings: Dict[str, float] = {}
     disabled_tools = set(disabled_tools or [])
