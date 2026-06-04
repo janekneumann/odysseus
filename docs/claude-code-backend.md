@@ -125,3 +125,78 @@ Set these in `.env`:
 - **Concurrency:** Each agent session spawns one `claude` subprocess. High concurrency uses proportionally more RAM (~50–150 MB per active session).
 - **Session context:** Each turn currently starts a fresh CLI session. Multi-turn conversation history is flattened into a transcript and included in the prompt, so the agent has context — but prior tool results live only in the text, not in a resumed session. Resume-by-session-id is a planned follow-up.
 - **Streaming:** Text is streamed token-by-token as deltas. Tool outputs appear only after execution completes (same as the built-in tool loop).
+
+---
+
+## 8. How it works (architecture)
+
+The whole feature is one seam plus one module. No existing model/provider path was changed.
+
+```
+Agent mode request
+      │
+      ▼
+stream_agent_loop()            ← src/agent_loop.py (the single agent chokepoint;
+      │                          all 6 callers — chat, skills ×2, bg_monitor,
+      │                          teacher_escalation, task_scheduler — flow here)
+      │
+      ├─ is_claude_agent_endpoint(url)?  ── no ──▶ existing HTTP + in-process tool loop
+      │            │ yes
+      │            ▼
+      │   stream_claude_agent()          ← src/claude_agent_backend.py
+      │            │
+      │            ├─ messages_to_prompt()      flatten history → prompt + system
+      │            ├─ resolve_allowed_tools()   owner/disabled_tools → CLI allowlist
+      │            ├─ build_cli_args()          claude -p --output-format stream-json …
+      │            ├─ _subprocess_env()         scrub ANTHROPIC_API_KEY (force subscription)
+      │            ├─ workspace_dir()           data/agent_workspaces/<owner>/<session>/
+      │            │
+      │            ▼  spawn `claude` (asyncio subprocess), read NDJSON stdout
+      │   translate_event(): stream-json ──▶ Odysseus SSE
+      │            • text_delta        → {"delta": …}
+      │            • tool_use start    → {"type":"tool_start", …}
+      │            • tool_result       → {"type":"tool_output", …}
+      │            • new assistant turn→ {"type":"agent_step", "round":N}
+      │            • result            → build_metrics() → {"type":"metrics", …} + [DONE]
+      ▼
+   same SSE the frontend already renders — no UI changes needed
+```
+
+**Why this seam:** the frontend, session saving, metrics, and all six callers already consume the SSE shape that `stream_agent_loop()` emits. By branching at the top of that one function and re-emitting the same event types, the new backend is invisible to everything downstream.
+
+**Module map** (`src/claude_agent_backend.py`, ~530 lines):
+
+| Function | Responsibility |
+|---|---|
+| `is_claude_agent_endpoint(url)` | Detects the `claude-code://` / `claude-agent://` / `claude-sub://` sentinel |
+| `check_readiness()` | CLI present? authed? returns a structured status for diagnostics |
+| `messages_to_prompt(messages)` | Flattens chat history into a prompt + system string |
+| `resolve_allowed_tools(owner, disabled)` | Maps Odysseus owner/tool gating onto a Claude Code `--allowedTools` allowlist (read-only for non-privileged owners or when shell is disabled) |
+| `build_cli_args(...)` | Assembles the `claude -p` invocation |
+| `_subprocess_env()` | Returns env with `ANTHROPIC_API_KEY` scrubbed → subscription auth |
+| `translate_event(event, state)` | Pure function: one stream-json event → zero-or-more SSE lines |
+| `build_metrics(state, …)` | Final `result` event → Odysseus metrics payload |
+| `stream_claude_agent(...)` | Orchestrates the subprocess and streams translated SSE |
+
+**Test coverage** (`tests/test_claude_agent_backend.py`, 15 tests): endpoint detection, prompt construction, the stream-json→SSE translation for each event type, metrics building, and owner/tool gating. `translate_event` is a pure function, so the translation is tested with canned NDJSON — no subprocess or network needed.
+
+---
+
+## 9. Roadmap / next phases
+
+Phase 1 (this PR) is the working, subscription-backed **agent** with Claude Code's built-in tools. The natural follow-ups, roughly in priority order:
+
+### Phase 2 — Bridge Odysseus-native tools via MCP
+The biggest functional gap: a delegated turn can't touch the documents panel, memory, notes, email, or calendar. Expose those as an **MCP server** that the spawned `claude` process loads (`--mcp-config`), so the agent regains Odysseus tools while still running on the subscription. This is what makes the hybrid a true peer of the in-process agent rather than a coding-focused subset.
+
+### Phase 3 — Session resume (real multi-turn)
+Persist the Claude `session_id` returned in the `system/init` event, keyed by Odysseus session, and pass `--resume <id>` on the next turn. Prior tool results then live in a resumed session instead of being flattened into prompt text — cheaper context and better continuity.
+
+### Phase 4 — Route plain Chat mode too
+Add a single-shot `claude -p` path for **non-agent** chat so both modes can run on the subscription, not just agent. Smaller than Phase 2; mostly a thinner wrapper that skips the tool allowlist.
+
+### Phase 5 — Readiness surfacing in the UI
+`check_readiness()` already returns structured status (CLI found / authed / token source). Surface it in **Settings → Models** next to the provider so misconfiguration (not logged in, CLI off `PATH`) is visible before the first turn instead of failing mid-stream.
+
+### Phase 6 — Concurrency + workspace lifecycle
+Add a per-process cap and a cleanup policy for `data/agent_workspaces/` so long-running deployments don't accumulate stale session dirs or fork-bomb under load.
