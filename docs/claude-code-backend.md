@@ -6,6 +6,24 @@ The agent is handled by the locally installed `claude` CLI. It streams back into
 
 ---
 
+## TL;DR — get in with one command
+
+From the Odysseus repo root, in the app's venv:
+
+```bash
+claude login                                # 1. log in to your Claude plan (once)
+python scripts/setup-claude-backend.py      # 2. register the provider
+```
+
+The script checks the CLI is installed + authenticated, then registers the
+`Claude (subscription)` provider for you. It's safe to re-run. Then:
+
+> Restart Odysseus → open chat → switch to **Agent** mode → pick **Claude (subscription)** → ask *"list the files here with sizes"*.
+
+That's it. The rest of this page is detail, fallbacks, and troubleshooting.
+
+---
+
 ## 1. Prerequisites
 
 | Requirement | How to get it |
@@ -34,6 +52,14 @@ Add that line to your `.env` to persist it across restarts.
 
 ## 2. Register the provider
 
+**Recommended — one command** (does the readiness check and registration for you):
+
+```bash
+python scripts/setup-claude-backend.py
+```
+
+**Manual alternative — in the UI:**
+
 1. Open Odysseus → **Settings → Models → Add provider**.
 2. Set **Base URL** to:
    ```
@@ -43,7 +69,7 @@ Add that line to your `.env` to persist it across restarts.
 4. Set **Name** to something memorable, e.g. `Claude (subscription)`.
 5. Click **Save**. The provider registers instantly — no probe is attempted (there's no HTTP server).
 
-You'll see `opus`, `sonnet`, and `haiku` as selectable models. These are shorthand aliases passed straight to the `--model` flag. You can also type a full model ID (e.g. `claude-opus-4-8`).
+Either way you'll see `opus`, `sonnet`, and `haiku` as selectable models. These are shorthand aliases passed straight to the `--model` flag. You can also type a full model ID (e.g. `claude-opus-4-8`).
 
 ---
 
